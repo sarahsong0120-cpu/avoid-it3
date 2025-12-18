@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>동물 친구들의 시간 여행</title>
+    <style>
+        :root { --sky-color: #87CEEB; }
+        body { margin: 0; overflow: hidden; font-family: 'Malgun Gothic', sans-serif; touch-action: none; background: black; }
+        canvas { display: block; }
+        
+        /* UI 레이어 */
+        #ui-layer { position: absolute; inset: 0; display: flex; justify-content: center; align-items: center; z-index: 1000; background: rgba(0,0,0,0.6); }
+        .setup-card { background: white; padding: 30px; border-radius: 25px; text-align: center; width: 320px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+        input { width: 80%; padding: 12px; margin: 15px 0; border: 2px solid #eee; border-radius: 10px; font-size: 16px; text-align: center; }
+        
+        .char-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 20px; }
+        .char-item { padding: 10px; border: 2px solid #eee; border-radius: 15px; cursor: pointer; font-size: 28px; transition: 0.2s; background: #f9f9f9; }
+        .char-item.active { border-color: #ff9f43; background: #fff4e6; transform: scale(1.1); }
+        
+        button#start-btn { background: #ff9f43; color: white; border: none; padding: 15px 40px; border-radius: 30px; font-size: 18px; font-weight: bold; cursor: pointer; box-shadow: 0 5px 0 #e67e22; }
+        button#start-btn:active { transform: translateY(3px); box-shadow: none; }
+
+        #hud { position: absolute; top: 0; width: 100%; padding: 20px; box-sizing: border-box; display: none; color: white; text-shadow: 2px 2px 4px #000; z-index: 500; pointer-events: none; }
+        #final-msg { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 60px; font-weight: bold; color: #f1c40f; text-shadow: 0 0 20px rgba(255,255,255,0.8); display: none; z-index: 1001; }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div class="setup-card">
+            <h2 style="margin:0">캐릭터 선택</h2>
+            <input type="text" id="name-input" placeholder="이름을 입력하세요" maxlength="6">
+            <div class="char-grid" id="char-grid">
+                <div class="char-item active" data-emoji="🐶">🐶</div>
+                <div class="char-item" data-emoji="🐱">🐱</div>
+                <div class="char-item" data-emoji="🦒">🦒</div>
+                <div class="char-item" data-emoji="🐻‍❄️">🐻‍❄️</div>
+                <div class="char-item" data-emoji="🐆">🐆</div>
+                <div class="char-item" data-emoji="🐜">🐜</div>
+            </div>
+            <button id="start-btn">GAME START</button>
+        </div>
+    </div>
+
+    <div id="hud">
+        <div style="float: left; font-size: 24px;" id="hud-name"></div>
+        <div style="float: right; text-align: right;">
+            <div id="hud-lives" style="font-size: 22px; letter-spacing: 3px;">❤️❤️❤️❤️</div>
+            <div id="hud-score" style="font-size: 26px; font-weight: bold;">0</div>
+        </div>
+    </div>
+
+    <div id="final-msg">미션 완료!</div>
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    // 이미지 경로 설정 (나중에 파일 주실 때 여기 수정하세요)
+    const IMG_SRC = {
+        wolf: null, // 'wolf.png'
+        coin: null  // 'coin.png'
+    };
+
+    let state = {
+        isRunning: false,
+        name: "",
+        char: "🐶",
+        score: 0,
+        lives: 4,
+        frame: 0,
+        bgPhase: 'day' // day, sunset, night
+    };
+
+    const player = {
+        x: 80, y: 0, w: 60, h: 60, dy: 0, 
+        jumpForce: -16, gravity: 0.8, 
+        isGrounded: false, animFrame: 0
+    };
+
+    let obstacles = [];
+    let coins = [];
+    let clouds = [];
+    let stars = [];
+    let portal = null;
+
+    // 초기화
+    function init() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        player.y = canvas.height - 150;
+        // 구름 초기 생성
+        for(let i=0; i<5; i++) clouds.push({x: Math.random()*canvas.width, y: Math.random()*200 + 50, s: Math.random()*0.5 + 0.2});
+        // 별 생성
+        for(let i=0; i<50; i++) stars.push({x: Math.random()*canvas.width, y: Math.random()*(canvas.height/2), r: Math.random()*1.5});
+    }
+
+    // 캐릭터 선택 이벤트
+    document.querySelectorAll('.char-item').forEach(item => {
+        item.addEventListener('click', () => {
+            document.querySelectorAll('.char-item').forEach(i => i.classList.remove('active'));
+            item.classList.add('active');
+            state.char = item.dataset.emoji;
+        });
+    });
+
+    // 시작
+    document.getElementById('start-btn').addEventListener('click', () => {
+        state.name = document.getElementById('name-input').value || "모험가";
+        document.getElementById('hud-name').innerText = state.name;
+        document.getElementById('ui-layer').style.display = 'none';
+        document.getElementById('hud').style.display = 'block';
+        state.isRunning = true;
+        gameLoop();
+    });
+
+    window.addEventListener('mousedown', () => { if(player.isGrounded) player.dy = player.jumpForce; });
+    window.addEventListener('touchstart', (e) => { e.preventDefault(); if(player.isGrounded) player.dy = player.jumpForce; });
+
+    function gameLoop() {
+        if(!state.isRunning) return;
+        update();
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+
+    function update() {
+        state.frame++;
+        const seconds = state.frame / 60;
+
+        // 시간대 변경 로직
+        if(seconds < 20) state.bgPhase =
